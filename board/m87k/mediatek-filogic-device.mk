@@ -62,8 +62,19 @@ define Device/widora_mangopi-m87k
   KERNEL_INITRAMFS := kernel-bin | lzma | \
 	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd | pad-to 64k
   KERNEL_INITRAMFS_SUFFIX := -recovery.itb
-  IMAGES := kernel.itb
+  # metadata 校验：supported_devices 需与 DTS compatible 的 widora,mangopi-m87k 匹配。
+  # DEVICE_NAME 用下划线（widora_mangopi-m87k），sysupgrade-tar 默认会把下划线
+  # 转成逗号（widora,mangopi-m87k）；这里显式声明以免上游构建规则变更导致不匹配。
+  SUPPORTED_DEVICES += widora,mangopi-m87k
+  IMAGES := kernel.itb sysupgrade.bin
   IMAGE/kernel.itb := append-kernel | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
+  # LuCI 后台上传升级用：标准 sysupgrade-tar（CONTROL + kernel FIT + root squashfs）。
+  # kernel 复用已生成的 kernel.itb（含 DTB 的 FIT），不能直接喂裸 gzip 内核，否则
+  # U-Boot 从 kernel 分区启动时拿不到 DTB。用 append-image 把 FIT 放进 $@ 后再
+  # sysupgrade-tar kernel=$$$$@ 打包。device 端由 lib/upgrade/platform.sh 的
+  # emmc_do_upgrade 按 GPT 分区标签 kernel/rootfs 分别写入（与 airpi 同款）。
+  IMAGE/sysupgrade.bin := append-image squashfs-kernel.itb | \
+	sysupgrade-tar kernel=$$$$@ | append-metadata
   ARTIFACTS := squashfs-sdcard.img.gz
   ARTIFACT/squashfs-sdcard.img.gz := m87k-gpt sdmmc | pad-to 17k | m87k-bl2 | pad-to 6656k | m87k-fip | pad-to 12M | append-image squashfs-kernel.itb | pad-to 32M | append-rootfs-squashfs | check-size | libdeflate-gzip
 ifeq ($(DUMP),)

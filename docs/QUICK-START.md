@@ -16,5 +16,12 @@
    vendor U-Boot 实测**不支持** `ums`/`dfu`/`fatload`，没有 U 盘直刷或 PC 整盘 `dd` 的路子。
    详见 [docs/M87K-PORTING-NOTES.md](M87K-PORTING-NOTES.md) 第 6 节。
 
+6. **后续升级（推荐，走网络）**：首次按上面用 U-Boot 整镜像刷入后，BL2/FIP 就位；
+   以后升级只需在 LuCI「系统 → 备份/升级」上传
+   `openwrt-mediatek-filogic-widora_mangopi-m87k-squashfs-sysupgrade.bin`。
+   这是标准 sysupgrade-tar 包，设备端 `platform.sh` 把 M87K 归入 eMMC 升级分支，
+   按 GPT 标签把 FIT 内核写入 `kernel`、squashfs 写入 `rootfs`（与 airpi 同款）。
+   该方式不动引导固件与 factory 分区，无需再接串口。
+
 默认 root 密码：`password`（首次启动设置，见 `files/etc/uci-defaults/96-root-password`）。
 LAN = RTL8221 的 2.5G 口，WAN = 内置 PHY 的 2.5G 口（V1 WAN LED 有 swapped，见端口说明）。

@@ -55,7 +55,14 @@ Simple-Obfs、Geoview、Hysteria、V2ray-Geodata。
 M87K 无 TF 卡槽（存储为 eMMC + SPI NAND），不要直接 dd 到 TF 卡。artifact 里的
 `m87k-emmc-flash/` 目录含**自动生成的 U-Boot 烧录脚本**（从本次镜像 GPT 实测生成）：
 `emmc-flash-cmds.txt`（`mmc write` 命令序列）与 `EMMC-FLASH-GUIDE.md`（中文指南）。
-把镜像用 TFTP 载入内存后执行方案 A 命令即可整镜像刷入 eMMC。
+把镜像用 TFTP 载入内存后执行方案 A 命令即可整镜像刷入 eMMC（**首次刷机**用这个）。
+
+**后续升级（走网络、LuCI 后台上传）**：artifact 里另有
+`openwrt-mediatek-filogic-widora_mangopi-m87k-squashfs-sysupgrade.bin`（标准 sysupgrade-tar
+包：CONTROL + kernel FIT + root squashfs）。系统跑起来后，进 LuCI「系统 → 备份/升级」
+上传该文件即可升级——设备端 `files/lib/upgrade/platform.sh` 把 M87K 纳入 eMMC 升级分支，
+`emmc_do_upgrade` 会把 FIT 内核按 GPT 标签写入 `kernel` 分区、squashfs 写入 `rootfs` 分区，
+与 airpi 等 eMMC 设备同款。此方式**只升级系统、不动 BL2/FIP/factory**，刷 U-Boot 只需一次。
 默认 root 密码：`password`。LAN = RTL8221 2.5G 口（eth0），WAN = 内置 PHY 2.5G 口（eth1）。
 
 带私人配置仓库的入口是 **编译 OpenWrt M87K 固件（支持私人配置仓库）**，参数完全一致。
@@ -127,6 +134,10 @@ docs/                                   # 移植说明
   8bit eMMC + SPI NAND + PHY7/15，即 M87K 官方 vendor U-Boot；配合 SDMMC_BOOT 的 BL2
   和仓库已验证 GPT 布局，是最贴近硬件的启动组合。仍需实板确认的是刷写方式（eMMC 无 TF 槽）、
   DDR 颗粒与 LCD，见 [docs/M87K-PORTING-NOTES.md](docs/M87K-PORTING-NOTES.md)。
+- **BBRv3 补丁集绑定内核小版本**：内置 BBRv3 补丁在 `patches/kernel/bbrv3/kernel-6.18/`，
+  已针对上游 **6.18.66** 校准（0011 补丁的 `tcp_disconnect()` 上下文随内核变化而修正，全套 20 个
+  补丁已在 6.18.66 源码上验证可应用）。若上游推进到 6.18.67/6.19 导致补丁 hunk 再次失败，
+  触发工作流时把 `enable_bbrv3` 设为 `false` 即可用内核自带 BBR v1 正常编译，不受影响。
 - **LCD 默认禁用**：ST7789 节点已按图纸加入（spi1 / CS GPIO09 / DC GPIO08），但复位脚、背光、
   供电图纸未标注，且需确认内核驱动，故 `status="disabled"`，启用方法见端口说明。
 - M87K 无板载 Wi-Fi（Wi-Fi 走 M.2 卡），固件默认不带 Wi-Fi 驱动。
