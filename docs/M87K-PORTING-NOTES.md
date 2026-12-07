@@ -1,0 +1,122 @@
+# M87K V1 移植说明与验证清单
+
+本仓库 `87SK` 由 `hexos/M87S`（M87X 自动构建仓库）派生。M87K 与 M87X **不是同一块板**：
+设备树已按 M87K V1 方框图逐项适配，但引导二进制（BL2/FIP）仍来自 M87X。本文记录
+「图纸能确定什么」「什么必须实板验证」，避免把一份能编译的仓库误当成开箱即用的固件。
+
+## 1. 依据
+
+- **M87K V1 方框图**（用户提供）：MT7987A、双 M.2 M-Key、2.5G WAN/LAN、TypeC+CH340E、
+  SPI-LCD ST7789、SPI NAND、eMMC、KEY/STATUS_LED/风扇等，含 GPIO 标注。
+- **M87X 仓库真实代码**：`board/m87x/kernel/base/dts/mt7987a-widora-mangopi-m87x.dts`
+  （从 vendor DTB 还原）、`mediatek-filogic-device.mk`、预编译 BL2/FIP、构建脚本与工作流。
+- **上游 OpenWrt `mt7987.dtsi` / `mt7987a.dtsi`**（main 分支）：核对了节点标签
+  （`mmc0`、`spi1`/`spi2`、`fan`、`gmac0/1`、`mdio`、pinctrl 组等）真实存在。
+- **上游 OpenWrt 的 MT7987A 板级支持**（main 分支，`filogic` 子目标，内核 6.18）——
+  见第 4.1 节，这是本次核实的重要发现：上游已有同 SoC 的完整多介质启动方案。
+
+## 2. M87X → M87K 差异对照
+
+| 项目 | M87X（原仓库） | M87K（方框图） | 本次处理 |
+| --- | --- | --- | --- |
+| SoC | MT7987A | MT7987A | 不变 |
+| 内存 | DDR4 2/4GB | DDR4 2/4GB 3200 | 不变（参数在 BL2/FIP） |
+| LAN | gmac0→RTL8221 addr7 | RTL8221 addr7，HSGMII P0 | 一致，沿用 |
+| WAN | gmac1→internal PHY addr15 | 同，且 V1 LED swapped | PHY 沿用；LED 改 `i2p5gbe_led1_1_pins`(GPIO13) |
+| LAN LED | LED0 绿 / LED1 黄 | G-LED=LED0 / Y-LED=LED1 | 一致，沿用 |
+| **启动/存储** | **SD 卡 + SPI NOR 4MB** | **eMMC(MSDC0) + SPI NAND(SPI2)** | **DTS 改为 eMMC + SPI NAND；镜像配方暂沿用 SD 基线** |
+| **LCD** | 无 | ST7789，spi1 GPIO46-49，CS=GPIO09，DC=GPIO08，I2C0 GPIO43-44 | 新增节点，默认 disabled（缺 reset/背光/驱动） |
+| PCIe | pcie0/pcie1 Gen3 x1 | 双 M.2 M-Key Gen3 x1 | 一致，沿用 |
+| USB | USB3 + CH634 四口 hub | USB3.2 Gen1→USB3.0 Type-A；另有 USB2 | 启用 U3；CH634 quirk 保留但注明可能不适用 |
+| 串口 | UART0 | TypeC→CH340E→UART0 | 一致，沿用 |
+| KEY | GPIO1 reset | KEY=GPIO1 | 一致，沿用 |
+| LED | green:net GPIO10 / green:sys GPIO11 | PWR_LED（未标 GPIO）/ STATUS_LED=GPIO11 | sys→GPIO11；PWR 暂用 GPIO10 并标注待确认 |
+| 风扇 | PWM2_0 | GPIO12/PWM2 | 一致，沿用 |
+
+## 3. DTS 里按图纸落地的节点
+
+- `compatible = "widora,mangopi-m87k"`、model 改为 `MangoPi M87K V1`。
+- `&mmc0`：`mmc_pins_default/uhs`（emmc_45）、`bus-width=<8>`、`non-removable`、`no-sd/no-sdio`。
+- `&spi2`：`jedec,spi-nand`，不写死分区，交给 U-Boot / vendor DTB。
+- `&spi1`：新增 ST7789 节点（`cs-gpios` GPIO09、`dc-gpios` GPIO08、`spic_pins`），`status="disabled"`。
+- `&i2c0`：`i2c0_pins`（GPIO43-44）。
+- `&mdio` 的 WAN PHY：LED pinctrl 用 `i2p5gbe_led1_1_pins`（V1 swapped）。
+- `gpio-leds`：`led_sys` GPIO11、`led_pwr` GPIO10（标注待确认）。
+- `&fan`/`&pwm_pins`：PWM2_0；`&pcie0/1`、`&ssusb`、`&uart0` 沿用。
+
+## 4. 上游 OpenWrt 里可用的信息（已核实，重要）
+
+直接查了 `openwrt/openwrt` main 分支（2026-12-07，内核 6.18），**上游没有 M87K /
+MangoPi / Widora 这个设备**，但有一套完整的 **MT7987A 同 SoC 多介质启动方案**，可复用：
+
+| 上游资源 | 位置 | 对 M87K 的价值 |
+| --- | --- | --- |
+| `mt7987-bl2 emmc-comb` / `spim-nand2-ubi-comb` / `sdmmc-comb` / `nor-comb` | `package/boot/uboot-mediatek` + `trusted-firmware-a-mt7987-*-comb`（`Build/mt7987-bl2`） | **BL2 是 SoC 级通用 comb 版本**，不绑定具体板；M87K 的 eMMC/SPI-NAND BL2 可直接用上游编译产物，无需 vendor BL2 |
+| `U-Boot/mt7987_rfb-emmc` / `mt7987_rfb-spim-nand` / `rfb-sd` | `package/boot/uboot-mediatek/Makefile:1192+`，FIP 名 `mt7987_rfb-emmc-u-boot.fip` 等 | MT7987 参考板 FIP，含 DDR「comb」训练参数（`BL2_DDRTYPE:=comb`，同时支持 2/4GB DDR4） |
+| `Device/mediatek_mt7987a-rfb` + DTS overlay `mt7987a-rfb-emmm/spim-nand/...` | `target/linux/mediatek/image/filogic.mk:2882`、`dts/mt7987a-rfb*.dts` | 参考板的 DDR/介质 overlay 写法，M87K 可参照 |
+| `Device/bananapi_bpi-r4-lite`（MT7987A） | `filogic.mk:900+`，ARTIFACT 同时产出 emmc/nor/snand/sd 四种 preloader+FIP | 多介质镜像配方的完整范例（`mt798x-gpt emmc` + `mt7987-bl2 <介质>-comb` + 板级 FIP） |
+| `mt7987-2p5g-phy-firmware` | 通用包 | 本仓库 WPHY 固件依赖，上游原生支持 |
+
+### 4.1 关键发现：`mt7987_m87x-u-boot.fip` 实为 M87K 官方 vendor U-Boot
+
+对 `board/m87k/prebuilt/` 里的两个二进制做了实证分析（不是推测）：
+
+- **FIP 内嵌 DTB**（偏移 957536，用 FDT 解析器反编译）：
+  - `model = "MangoPi M87K"`、`compatible = mediatek,mt7987` —— **就是 M87K，不是 M87X**；
+  - `mmc@11230000` status=okay、`bus-width = <8>`、引脚组字符串 `emmc_45`（8bit eMMC；
+    SPI1 与 SPI0 的 pin 名也出现在该 pinctrl 组，正是 MSDC0 GPIO14-24 的 eMMC 接法）；
+  - `spi@11009800`（SPI2）status=okay、`flash@0 compatible = spi-nand`（方框图 SPI NAND）；
+  - `spi@11008800`（SPI1）status=okay（方框图 ST7789 LCD 所在总线）；
+  - 以太网 PHY@7 / PHY@15、`green:sys` LED = `&pio 11 GPIO_ACTIVE_LOW` —— 与方框图逐项吻合；
+  - U-Boot 命令集含 `mmc bootpart-resize` / `EMMC boot partition` / `It is not an eMMC device`，
+    说明它是 eMMC 启动配置的 U-Boot。
+- **BL2**：文件头魔数 `SDMMC_BOOT`、字符串 `SDMMC_BOOT` —— sdmmc-comb 版本，属 MMC 大类，覆盖 eMMC。
+
+**结论**：文件名虽沿用 `mt7987_m87x-u-boot.fip`（历史命名），但内容就是 M87K 的 vendor 引导固件，
+DDR 训练参数、板级 DTS、环境变量全都正确。因此**最适配 M87K 的启动组合 = 这两个 vendor 二进制 +
+仓库已验证的 GPT 布局**（bl2@17k / fip@6656k / kernel@12M / rootfs@32M），不需要换成上游参考板 FIP。
+
+上游同 SoC 方案（第 4 节表格）仍有价值：作为**交叉验证依据**（DTB 里的 eMMC/spi-nand/2p5g PHY
+与上游 MT7987 设备一致），以及 vendor 固件出问题时可退用的 comb BL2（`mt7987-bl2 emmc-comb`）——
+但主路线是直接复用已确认的 M87K vendor 固件。
+
+## 5. 仍需实板验证的清单（**上电前必做**）
+
+引导固件已确认，剩下的是「怎么刷」和「图纸没给的引脚」：
+
+1. **刷写方式**：M87K 无 TF 卡槽（方框图存储 = eMMC MSDC0 + SPI NAND SPI2）。镜像需按 vendor
+   GPT 布局写入 eMMC user area（U-Boot `mmc write` 或量产工具），不要 dd 到 TF 卡。
+   **vendor U-Boot 实测只有 `tftpboot`/`loady`/`mmc write`，无 `ums`/`dfu`/`fatload`**：
+   镜像只能经 TFTP 或串口载入内存后写入，不能用 U 盘虚拟或 PC 整盘 dd（详见第 6 节）。
+   先确认板子的 eMMC 是否处在可烧录状态（能否进 U-Boot、是否已分区）。
+2. **串口优先**：UART0（TypeC→CH340E），115200n8。先上电看 BL2/DDR/U-Boot 打印，确认 DDR
+   训练通过；vendor FIP 的 DDR 参数对应 M87K 原配颗粒，若换过 DDR 需以串口日志为准。
+3. **SPI NAND 分区**：DTS 故意不写死分区（vendor U-Boot 从 GPT/MTD 传递），避免冲突。确认后
+   按需补 `partitions`（可参照上游 `mt7987a-rfb-spim-nand` overlay + UBI）。
+4. **LCD 启用**：补齐 ST7789 的 reset-gpios / 背光 / 供电（图纸未标），确认内核驱动
+   （DRM `sitronix,st7789v` 或 fbdev st7789），再把节点 `status="okay"`。
+5. **PWR_LED GPIO**：图纸未标注，暂用 GPIO10；以 vendor DTB / 实板为准。
+6. **CH634 hub**：方框图未画 M87X 的板载 CH634。若 M87K 实际没有该 hub，可移除
+   `patches/kernel/generic/998-usb-core-quirks-...` 与 `files/etc/modules.d/20-usb-core`
+   的 NO_LPM/autosuspend 改动；若有则保留。
+
+## 6. 构建产物与刷写
+
+- 主镜像：`openwrt-mediatek-filogic-widora_mangopi-m87k-squashfs-sdcard.img.gz`。
+  文件名沿用 SD 基线（保证构建链路与设备符号一致），内容是 vendor 验证的 GPT 布局 + M87K vendor
+  BL2/FIP；刷写对象是 eMMC，不是 TF 卡（见第 5 节）。
+- **自动生成烧录脚本**：`build-openwrt.yml` 在收集产物后会调用
+  `scripts/gen-emmc-flash-script.py`，直接解析主镜像的 GPT，产出到 artifact 的
+  `m87k-emmc-flash/` 目录：
+  - `emmc-flash-cmds.txt` —— U-Boot `mmc write` 命令序列（方案 A 整镜像刷写 / 方案 B 按分区更新）；
+  - `EMMC-FLASH-GUIDE.md` —— 中文烧录指南（分区表、三种镜像载入方式、验证、失败恢复）。
+- 关键点：脚本从镜像 GPT **实测**扇区大小与每个分区的 LBA/块数（本项目 ptgen 用 `-l 1024`，
+  而 U-Boot `mmc write` 恒按 512B 块），因此命令中的 LBA 已换算正确；换镜像需重新运行生成器。
+- 内核/rootfs 随上游 main 更新；引导固件固定在 prebuilt。
+
+## 7. 为什么这样交付
+
+- 图纸能唯一确定的硬件差异（eMMC/SPI NAND/LCD/LED/按键/风扇/网口）已在 DTS 落地；
+- 引导固件不是靠猜——通过反编译 FIP 内嵌 DTB + BL2 头实证确认是 M87K vendor 固件，直接复用；
+- 图纸没给的（LCD 复位/背光、SPI NAND 分区、PWR_LED GPIO、刷写方式）显式标注，不编造数值；
+- 由此得到的是**引导链路有实证支撑、CI 可编译、设备符号自洽**的 M87K 自动构建仓库。

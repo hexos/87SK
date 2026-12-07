@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Copyright (C) 2025 Widora
+ *
+ * Device Tree for Widora MangoPi M87K V1 (MediaTek MT7987A).
+ *
+ * 以 M87X 的 vendor DTB 还原版本为基线，按 M87K V1 方框图逐项适配：
+ *   - LAN   : gmac0 -> HSGMII(2500base-x) -> RTL8221 2.5G PHY（MDIO addr 7，HSGMII P0）
+ *   - WAN   : gmac1 -> internal 2.5G PHY（MDIO addr 15）
+ *   - eMMC  : mmc0（MSDC0, GPIO14-24, 8bit, non-removable）—— 替代 M87X 的 SD 卡
+ *   - NAND  : spi2（QSPI, SPI NAND）—— 替代 M87X 的 SPI NOR
+ *   - LCD   : ST7789 IPS on spi1（GPIO46-49），CS=GPIO09，DC=GPIO08，I2C0=GPIO43-44
+ *   - PCIe  : pcie0 / pcie1 双 M.2 M-Key（Gen3 x1）
+ *   - USB   : USB3.2 Gen1 -> USB3.0 Type-A（ssusb + tphyu3port0），另有 USB2
+ *   - FAN   : pwm2_0（GPIO12/PWM2）
+ *   - KEY   : GPIO1（reset）；RST-KEY 为板级硬件 SYSRSTB/PWR_EN，无需 DTS
+ *   - LED   : STATUS_LED=GPIO11，PWR_LED（GPIO 方框图未标注）
+ *   - WAN LED : V1 标注 swapped，2P5G LED1 走 i2p5gbe_led1_1（GPIO13）
+ *   - DDR4 : 2GB/4GB 3200（DDR 参数在预编译 BL2/FIP 中，见端口说明）
+ *
+ * [待实板确认] 凡标注此项的内容来自方框图推断，首次上电前请用 M87K 的
+ * vendor 固件 DTB / 原理图 / 串口日志核对，详见 docs/M87K-PORTING-NOTES.md。
+ */
+
+/dts-v1/;
+#include "mt7987a.dtsi"
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	model = "MangoPi M87K V1";
+	compatible = "widora,mangopi-m87k",
+		     "mediatek,mt7987a", "mediatek,mt7987";
+
+	aliases {
+		led-boot = &led_sys;
+		led-failsafe = &led_sys;
+		led-running = &led_sys;
+		led-upgrade = &led_sys;
+		serial0 = &uart0;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200n1 earlycon=uart8250,mmio32,0x11000000 \
+			    root=PARTLABEL=rootfs rootwait";
+		stdout-path = "serial0:115200n8";
+	};
+
+	reg_3p3v: regulator-3p3v {
+		compatible = "regulator-fixed";
+		regulator-name = "fixed-3.3V";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-boot-on;
+		regulator-always-on;
+	};
+
+	gpio-keys {
+		compatible = "gpio-keys";
+
+		/* 方框图：KEY 接 GPIO1 */
+		reset {
+			label = "reset";
+			linux,code = <KEY_RESTART>;
+			gpios = <&pio 1 GPIO_ACTIVE_LOW>;
+			debounce-interval = <10>;
+		};
+	};
+
+	gpio-leds {
+		compatible = "gpio-leds";
+
+		/* 方框图 STATUS_LED = GPIO11，与 vendor U-Boot DTB 中的
+		 * /leds/sys (green:sys, &pio 11 GPIO_ACTIVE_LOW) 完全一致。
+		 * 方框图另标 PWR_LED，但 vendor DTB 未为其定义 GPIO 控制节点
+		 * （应为常亮电源指示，不受软件控制），故此处不臆造。 */
+		led_sys: sys {
+			label = "green:sys";
+			gpios = <&pio 11 GPIO_ACTIVE_LOW>;
+		};
+	};
+};
+
+&fan {
+	pwms = <&pwm 2 50000 0>;
+	cooling-levels = <50 100 150 200 255>;
+	status = "okay";
+};
+
+&gmac0 {
+	phy-mode = "2500base-x";
+	phy-handle = <&phy7>;
+	status = "okay";
+};
+
+&gmac1 {
+	phy-mode = "internal";
+	phy-handle = <&phy15>;
+	status = "okay";
+};
+
+&i2c0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c0_pins>;	/* 方框图：I2C0 用 GPIO43-44 */
+	status = "okay";
+};
+
+&mdio {
+	/* 内置 2.5G Ethernet PHY（WAN） */
+	phy15: phy@15 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <15>;
+		pinctrl-names = "i2p5gbe-led";
+		/* 方框图：V1 swapped，2P5G LED1 走 GPIO13，对应 led1_1 这组引脚。
+		 * M87X 用的是 i2p5gbe_led1_0_pins；M87K V1 改为 led1_1_pins。 */
+		pinctrl-0 = <&i2p5gbe_led0_pins>, <&i2p5gbe_led1_1_pins>;
+
+		leds {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* 绿色：link 状态，有收发时闪烁 */
+			led@0 {
+				reg = <0>;
+				function = LED_FUNCTION_WAN;
+				color = <LED_COLOR_ID_GREEN>;
+			};
+
+			/* 琥珀色：link 常亮（第二个灯窗） */
+			led@1 {
+				reg = <1>;
+				function = LED_FUNCTION_WAN;
+				color = <LED_COLOR_ID_AMBER>;
+			};
+		};
+	};
+
+	/* RTL8221B 2.5G PHY（LAN，MDIO addr 7，HSGMII P0） */
+	phy7: phy@7 {
+		compatible = "ethernet-phy-ieee802.3-c45";
+		reg = <7>;
+		reset-assert-us = <100000>;
+		reset-deassert-us = <100000>;
+		reset-gpios = <&pio 42 GPIO_ACTIVE_LOW>;
+		realtek,aldps-enable;
+
+		leds {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* 绿色 LED0：link 状态，有收发时闪烁 */
+			led@0 {
+				reg = <0>;
+				function = LED_FUNCTION_LAN;
+				color = <LED_COLOR_ID_GREEN>;
+			};
+
+			/* 琥珀色 LED1：link 常亮 */
+			led@1 {
+				reg = <1>;
+				function = LED_FUNCTION_LAN;
+				color = <LED_COLOR_ID_AMBER>;
+			};
+		};
+	};
+};
+
+/*
+ * 方框图：MSDC0(GPIO14-24) 接 EMMC Module。
+ * 相对 M87X 的 SD 卡方案，这里改为 8bit eMMC：使用 emmc_45 引脚组
+ * （mmc_pins_*），non-removable，并关闭 SD/SDIO。
+ * [待实板确认] eMMC 供电/复位脚、分区表来自 vendor DTB。
+ */
+&mmc0 {
+	pinctrl-names = "default", "state_uhs";
+	pinctrl-0 = <&mmc_pins_default>;
+	pinctrl-1 = <&mmc_pins_uhs>;
+	bus-width = <8>;
+	max-frequency = <50000000>;
+	cap-mmc-highspeed;
+	vmmc-supply = <&reg_3p3v>;
+	vqmmc-supply = <&reg_3p3v>;
+	no-sd;
+	no-sdio;
+	non-removable;
+	status = "okay";
+};
+
+&pcie0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie0_pins>;
+	max-link-width = <1>;
+	status = "okay";
+};
+
+&pcie1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pcie1_pins>;
+	max-link-width = <1>;
+	status = "okay";
+};
+
+&pwm {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm_pins>;
+	status = "okay";
+};
+
+/* 方框图：CPU-FAN 走 GPIO12/PWM2 => pwm2_0 */
+&pwm_pins {
+	mux {
+		function = "pwm";
+		groups = "pwm2_0";
+	};
+};
+
+/*
+ * 方框图：SPI-LCD(4WIRE) 走 SPI1(GPIO46-49)，LCD_CS=GPIO09，LCD_DC=GPIO08，
+ * 屏为 IPS_LCD_ST7789。
+ * [待实板确认] 复位脚、背光脚、供电图纸未标注，故该节点默认 disabled：
+ *   1) 在 vendor DTB / 原理图中确认 reset-gpios、backlight、power-supply；
+ *   2) 确认内核已启用对应驱动（DRM sitronix,st7789v 或 fbdev st7789）；
+ *   3) 补齐后把 status 改为 "okay"。
+ */
+&spi1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spic_pins>;
+	cs-gpios = <&pio 9 GPIO_ACTIVE_LOW>;
+	status = "okay";
+
+	lcd: st7789@0 {
+		compatible = "sitronix,st7789v";
+		reg = <0>;
+		spi-max-frequency = <20000000>;
+		dc-gpios = <&pio 8 GPIO_ACTIVE_HIGH>;
+		width = <240>;
+		height = <280>;
+		buswidth = <8>;
+		status = "disabled";
+	};
+};
+
+/*
+ * 方框图：SPI2(QSPI) 接 SPI NAND，替代 M87X 的 SPI NOR。
+ * [待实板确认] M87K 的 SPI NAND 容量与分区布局图纸未给出，故此处不定义分区，
+ * 由 U-Boot / vendor DTB 传递分区表。若需要在内核里固定分区，请按
+ * vendor DTB 补回 partitions 节点（bl2/fip/factory/u-boot-env 等）。
+ */
+&spi2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi2_flash_pins>;
+	status = "okay";
+
+	flash@0 {
+		compatible = "jedec,spi-nand";
+		reg = <0>;
+		spi-max-frequency = <52000000>;
+		spi-tx-bus-width = <4>;
+		spi-rx-bus-width = <4>;
+	};
+};
+
+&ssusb {
+	vusb33-supply = <&reg_3p3v>;
+	status = "okay";
+	/* 方框图为 USB3.2 Gen1 -> USB3.0 Type-A，未见 M87X 板载 CH634 hub。
+	 * 保留启用 U3 端口；M87X 针对 CH634 的 quirk 仅在实板确有该 hub 时需要。 */
+	mediatek,u3p-dis-msk = <0x0>;
+};
+
+&tphyu3port0 {
+	status = "okay";
+};
+
+&uart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&uart0_pins>;	/* 方框图：TypeC -> CH340E -> UART0 */
+	status = "okay";
+};
