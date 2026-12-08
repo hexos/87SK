@@ -138,6 +138,13 @@ Waiting for root device PARTLABEL=rootfs...
 **结论：方框图"LCD 走 SPI1"与 eMMC 8bit 物理冲突，本板以 eMMC 为系统盘，不能启用 spi1。**
 自检脚本已加断言防回归。若将来要接 ST7789，须改用不与 eMMC 复用的 SPI 控制器（如 spi0）。
 
+**权威佐证（2026-12-08 补充）**：用户提供的 vendor `26-fip.bin` 内嵌 U-Boot DTB
+反编译后，`spi@11008800`（spi1）本就是 `status="disabled"`，而 `mmc@11230000`
+为 `okay`。即 vendor 固件从未启用 spi1——我启用 LCD 是画蛇添足，禁用它正是回归
+vendor 既定配置。同一 DTB 里 flash 为 `jedec,spi-nor`（M87X 遗留），但实板内核日志
+探测到 `spi-nand spi1.0: Winbond 256MiB`，故 M87K 的 SPI2 flash 确为 NAND（方框图
+正确），保留 `jedec,spi-nand` 不动。
+
 ### （2）LuCI 升级被拒：metadata 板型不匹配
 
 日志原文：
@@ -156,6 +163,30 @@ sysupgrade.bin 的 `CONTROL BOARD=mangopi,m87k`），而本仓库镜像 metadata
 
 > 说明：这两个问题都发生在**内核/镜像层**，与刷入方式无关——所以 LuCI 网络升级和
 > U-Boot 整镜像刷写都同样起不来。修复后需重新编译，再用新镜像刷入。
+
+## 6.6 官方 M87K DTS 对照（用户提供参考，仅记录不改）
+
+用户提供的 `mt7987a-mangopi-m87k.dts`（原厂/官方版本，来自 MediaTek BSP 风格，
+include `mt7987-sd.dtsi` + `mt7987-netsys-gmac12.dtsi`，内核 5.4 时代）与本仓库
+OpenWrt 6.18 DTS 有以下差异。因其依赖的 dtsi 在 OpenWrt main 不存在、且启动方案不同
+（官方偏 SD/NOR comb），**本次不照搬**，仅作为后续功能完善（不影响启动）的备选：
+
+| 配置项 | 官方 DTS | 本仓库 DTS | 影响 / 处理 |
+| --- | --- | --- | --- |
+| `compatible` | `widora,mangopi-m87k` | 同（+ mt7987a） | 一致，是官方 board name |
+| `model` | `MangoPi M87K` | `MangoPi M87K V1` | 仅显示名，无影响 |
+| `&hnat` | `mtketh-lan/wan=eth0/eth1`, `ppe-num=<2>` | **缺失** | 涉及硬件 NAT 卸载；后续可补，不影响启动 |
+| `&gmac0` | `/delete-node/ fixed-link` | 缺失 | 官方 netsys dtsi 带 fixed-link 需删；本仓库未 include 该 dtsi，无需删 |
+| `&afe` | disabled | 未涉及 | 音频，无关 |
+| `&pwm_led` | disabled | 未涉及 | 无关 |
+| `&mdio` reset | `reset-gpios=<&pio 42>` | 同（在 phy7 内 `GPIO_ACTIVE_LOW`） | 基本一致 |
+| `&mdio` `/delete-node/ switch@1` | 有 | 缺失 | 本仓库 DTSI 无 switch@1 节点，无需 |
+| LED | `blue:net`(GPIO10) / `blue:sys`(GPIO11) | `green:sys`(GPIO11) | 颜色标注不同；GPIO11 SYS_LED 一致 |
+| `&spi2` flash | `jedec,spi-nor` | `jedec,spi-nand` | 实板日志证实为 SPI NAND，保留 NAND |
+| `spic_pins` group | `spi1_1` | 用上游 `spi1` | spi1 已禁用，无关 |
+
+> 结论：官方 DTS 与当前修复**不冲突**；spi1 在 vendor/官方两侧都未启用，进一步佐证
+> 禁用 spi1 是正确且必要的。引导链路按用户确认保持 eMMC 方案不变。
 
 ## 7. 为什么这样交付
 
