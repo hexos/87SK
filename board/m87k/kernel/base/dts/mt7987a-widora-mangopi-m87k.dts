@@ -216,18 +216,21 @@
 };
 
 /*
- * 方框图：SPI-LCD(4WIRE) 走 SPI1(GPIO46-49)，LCD_CS=GPIO09，LCD_DC=GPIO08，
- * 屏为 IPS_LCD_ST7789。
- * [待实板确认] 复位脚、背光脚、供电图纸未标注，故该节点默认 disabled：
- *   1) 在 vendor DTB / 原理图中确认 reset-gpios、backlight、power-supply；
- *   2) 确认内核已启用对应驱动（DRM sitronix,st7789v 或 fbdev st7789）；
- *   3) 补齐后把 status 改为 "okay"。
+ * [重要/实板修正] SPI1 必须保持 disabled —— 否则系统无法启动。
+ *
+ * M87K 的 eMMC 走 MSDC0 8bit，其引脚组 emmc_45（见 mt7987.dtsi 的
+ * mmc_pins_default/uhs）复用了 SPI0_CLK/MOSI/MISO 与 SPI1_CLK/MOSI/MISO/CS，
+ * 即 SPI1_CLK（pin 21）同时属于 eMMC 的 emmc_45 组与 spi1 控制器的 spi1 组。
+ * 一旦把 &spi1 设为 okay，spi1 会先占用 SPI1_CLK，导致 mmc0 申请 emmc_45
+ * 失败（内核日志：pin SPI1_CLK already requested by 11008800.spi; cannot
+ * claim for 11230000.mmc），eMMC 起不来、root=PARTLABEL=rootfs 挂载超时卡死。
+ *
+ * 结论：方框图"LCD 走 SPI1"与 eMMC 8bit 物理引脚冲突，二者不可兼得；
+ * 本板以 eMMC 为系统盘，故禁用 spi1（LCD 节点一并保持 disabled）。
+ * 若将来要接 ST7789，须改用未与 eMMC 复用的 SPI 控制器（如 spi0）并确认引脚。
  */
 &spi1 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&spic_pins>;
-	cs-gpios = <&pio 9 GPIO_ACTIVE_LOW>;
-	status = "okay";
+	status = "disabled";
 
 	lcd: st7789@0 {
 		compatible = "sitronix,st7789v";

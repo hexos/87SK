@@ -62,10 +62,15 @@ define Device/widora_mangopi-m87k
   KERNEL_INITRAMFS := kernel-bin | lzma | \
 	fit lzma $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb with-initrd | pad-to 64k
   KERNEL_INITRAMFS_SUFFIX := -recovery.itb
-  # metadata 校验：supported_devices 需与 DTS compatible 的 widora,mangopi-m87k 匹配。
-  # DEVICE_NAME 用下划线（widora_mangopi-m87k），sysupgrade-tar 默认会把下划线
-  # 转成逗号（widora,mangopi-m87k）；这里显式声明以免上游构建规则变更导致不匹配。
-  SUPPORTED_DEVICES += widora,mangopi-m87k
+  # metadata 校验：supported_devices 必须覆盖"设备上当前固件"的 board_name，
+  # 否则 LuCI 报 "Device xxx not supported by this image" 而拒绝升级。
+  #   - widora,mangopi-m87k : 本仓库 DTS 的 compatible / DEVICE_NAME 转换值
+  #   - mangopi,m87k        : ImmortalWrt 官方 M87K 固件的 board name（实测设备
+  #                           出厂/参考固件即此名，见资料库参考 sysupgrade.bin 的
+  #                           CONTROL BOARD=mangopi,m87k），必须兼容才能从它升级过来
+  #   - mangopi,m87k-v1     : 同一官方固件的带版本别名，一并纳入以免个别构建命名差异
+  # DEVICE_NAME 用下划线（widora_mangopi-m87k）会自动转成 widora,mangopi-m87k。
+  SUPPORTED_DEVICES += widora,mangopi-m87k mangopi,m87k mangopi,m87k-v1
   IMAGES := kernel.itb sysupgrade.bin
   IMAGE/kernel.itb := append-kernel | fit gzip $$(KDIR)/image-$$(firstword $$(DEVICE_DTS)).dtb
   # LuCI 后台上传升级用：标准 sysupgrade-tar（CONTROL + kernel FIT + root squashfs）。

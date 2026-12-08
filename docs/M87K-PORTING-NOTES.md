@@ -114,6 +114,49 @@ DDR 训练参数、板级 DTS、环境变量全都正确。因此**最适配 M87
   而 U-Boot `mmc write` 恒按 512B 块），因此命令中的 LBA 已换算正确；换镜像需重新运行生成器。
 - 内核/rootfs 随上游 main 更新；引导固件固定在 prebuilt。
 
+## 6.5 实板启动验证（2026-12-08，重要修正）
+
+首次实板刷入后**无法启动**，串口日志定位到两个独立问题，均已修复：
+
+### （1）致命：spi1 抢占 eMMC 引脚，rootfs 挂载卡死
+
+日志原文：
+```
+mt7987-pinctrl: pin SPI1_CLK already requested by 11008800.spi; cannot claim for 11230000.mmc
+mt7987-pinctrl: could not request pin 21 (SPI1_CLK) from group emmc_45 on device pinctrl_moore
+mtk-msdc 11230000.mmc: Error applying setting, reverse things back
+Waiting for root device PARTLABEL=rootfs...
+```
+
+根因：`mt7987.dtsi` 里 `mmc_pins_default/uhs` 用的 `emmc_45` 引脚组，其 `conf-cmd-dat`
+包含 `SPI1_CLK/SPI1_MOSI/SPI1_MISO`、`conf-clk` 包含 `SPI1_CS`——即 **eMMC 8bit 复用了
+整个 SPI1 的引脚**。我曾把 `&spi1` 设为 `okay`（给 LCD），与 eMMC 抢 `SPI1_CLK`（pin 21），
+导致 mmc0 初始化失败 → rootfs 所在 eMMC 不可用 → 内核卡死在等待根设备。
+
+修复：`&spi1` 恢复 `status="disabled"`，LCD 节点保持 disabled。经 dtc 编译 + 反编译确认
+`spi@11008800` 为 disabled、`mmc@11230000` 为 okay 且 `bus-width=<8>`。
+**结论：方框图"LCD 走 SPI1"与 eMMC 8bit 物理冲突，本板以 eMMC 为系统盘，不能启用 spi1。**
+自检脚本已加断言防回归。若将来要接 ST7789，须改用不与 eMMC 复用的 SPI 控制器（如 spi0）。
+
+### （2）LuCI 升级被拒：metadata 板型不匹配
+
+日志原文：
+```
+upgrade: Device mangopi,m87k not supported by this image
+Supported devices: widora,mangopi-m87k widora,mangopi-m87k-v1
+Image check failed.
+```
+
+设备出厂/参考固件是 ImmortalWrt 官方版本，board name 为 `mangopi,m87k`（见参考
+sysupgrade.bin 的 `CONTROL BOARD=mangopi,m87k`），而本仓库镜像 metadata 只有
+`widora,mangopi-m87k`，故被 `validate_firmware_image` 拒绝。
+
+修复：`device.mk` 的 `SUPPORTED_DEVICES` 增补 `mangopi,m87k` 与 `mangopi,m87k-v1`，
+覆盖从官方固件迁移过来的场景。自检脚本已加断言。
+
+> 说明：这两个问题都发生在**内核/镜像层**，与刷入方式无关——所以 LuCI 网络升级和
+> U-Boot 整镜像刷写都同样起不来。修复后需重新编译，再用新镜像刷入。
+
 ## 7. 为什么这样交付
 
 - 图纸能唯一确定的硬件差异（eMMC/SPI NAND/LCD/LED/按键/风扇/网口）已在 DTS 落地；
