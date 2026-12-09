@@ -150,3 +150,48 @@ kmod-nft-socket
 kmod-nft-nat
 kmod-nf-reject
 kmod-nf-reject6
+
+# ============================================================
+# 温度显示 + 风扇控制中心
+# ============================================================
+# pwm-fan 驱动 + 用户态守护进程
+kmod-hwmon-pwmfan
+fancontrol
+luci-app-fancontrol
+luci-app-m87k-temp
+# Lua 控制器运行依赖（luci-app-fancontrol 用 Lua 编写）
+lua
+luci-lib-nixio
+luci-lua-runtime
+rpcd-mod-ucode
+ucode-mod-fs
+
+# ============================================================
+# Docker
+# ============================================================
+# Docker 引擎（dockerd 会自动带上 containerd/runc/tini 等依赖）
+dockerd
+docker
+containerd
+runc
+docker-compose
+tini
+ca-certificates
+uci-firewall
+# 容器网络 / 防火墙
+kmod-veth
+kmod-br-netfilter
+kmod-ipt-nat
+kmod-ipt-physdev
+kmod-nf-ipvs
+iptables
+iptables-mod-extra
+ip6tables
+kmod-ipt-nat6
+# LuCI 管理界面
+luci-app-dockerman
+
+# ============================================================
+# 高级卸载（LuCI Advanced Uninstall Manager / VUM）
+# ============================================================
+luci-app-uninstall

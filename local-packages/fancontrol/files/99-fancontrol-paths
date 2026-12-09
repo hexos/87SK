@@ -1,0 +1,40 @@
+#!/bin/sh
+# 首次启动：为 M87K 定位 PWM 风扇与 CPU 热区的真实 sysfs 路径。
+# 主线 MT7987 的热区顺序、hwmon 编号都可能在升级内核后变化，所以不写死。
+[ -f /etc/config/fancontrol ] || exit 0
+
+thermal=""
+for z in /sys/class/thermal/thermal_zone*; do
+	[ -d "$z" ] || continue
+	case "$(cat "$z/type" 2>/dev/null)" in
+	cpu-thermal|cpu_thermal|soc_thermal)
+		thermal="$z/temp"
+		break
+		;;
+	esac
+done
+[ -n "$thermal" ] || thermal="/sys/class/thermal/thermal_zone0/temp"
+
+fan=""
+for p in /sys/devices/platform/pwm-fan/hwmon/hwmon*/pwm1 /sys/class/hwmon/hwmon*/pwm1; do
+	if [ -w "$p" ]; then
+		fan="$p"
+		break
+	fi
+done
+
+rpm=""
+for r in /sys/class/hwmon/hwmon*/fan1_input; do
+	if [ -r "$r" ]; then
+		rpm="$r"
+		break
+	fi
+done
+
+uci -q set fancontrol.settings.thermal_file="$thermal"
+[ -n "$fan" ] && uci -q set fancontrol.settings.fan_file="$fan"
+uci -q set fancontrol.settings.fan_rpm_file="$rpm"
+uci -q set fancontrol.settings.temp_div='1000'
+uci -q commit fancontrol
+
+exit 0

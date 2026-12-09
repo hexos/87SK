@@ -1,0 +1,41 @@
+#!/bin/sh
+# M87K 温度读取：输出形如 "CPU: 45.6°C" 或 "CPU: 45.6°C, WiFi: 51.0°C"
+# 按热区 type 查找 CPU 热区（不写死 thermal_zone0），可选附加 M.2 WiFi 卡温度。
+
+THERMAL_PATH="/sys/class/thermal"
+HWMON_PATH="/sys/class/hwmon"
+
+fmt_temp() {
+	awk '{printf "%.1f", $1/1000}' "$1" 2>/dev/null
+}
+
+cpu_temp=""
+for z in "$THERMAL_PATH"/thermal_zone*; do
+	[ -d "$z" ] || continue
+	case "$(cat "$z/type" 2>/dev/null)" in
+	cpu-thermal|cpu_thermal|soc_thermal)
+		cpu_temp="$(fmt_temp "$z/temp")"
+		[ -n "$cpu_temp" ] && break
+		;;
+	esac
+done
+[ -n "$cpu_temp" ] || cpu_temp="$(fmt_temp "$THERMAL_PATH/thermal_zone0/temp")"
+
+wifi_temp=""
+for h in "$HWMON_PATH"/hwmon*; do
+	[ -d "$h" ] || continue
+	case "$(cat "$h/name" 2>/dev/null)" in
+	mt76*|mt79*|iwlwifi*|ath*)
+		wifi_temp="$(fmt_temp "$h/temp1_input")"
+		;;
+	esac
+	[ -n "$wifi_temp" ] && break
+done
+
+if [ -z "$cpu_temp" ]; then
+	echo "?"
+elif [ -n "$wifi_temp" ]; then
+	echo "CPU: ${cpu_temp}°C, WiFi: ${wifi_temp}°C"
+else
+	echo "CPU: ${cpu_temp}°C"
+fi

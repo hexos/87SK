@@ -42,6 +42,66 @@ Simple-Obfs、Geoview、Hysteria、V2ray-Geodata。
 
 ---
 
+## 温度显示 + 风扇控制中心
+
+| 功能 | 实现 | 位置 |
+| --- | --- | --- |
+| 状态页「温度」 | `/sbin/tempinfo` + rpcd ucode 对象 `m87k` + 状态页 include | `local-packages/luci-app-m87k-temp` |
+| 「风扇控制中心」 | 预编译守护进程 + Lua 控制器 + 单页 UI | `local-packages/fancontrol` + `luci-app-fancontrol` |
+
+设计要点：
+
+- 温度显示**不修改上游 luci-mod-status**，而是新增 `view/status/include/11_temperature.js`
+  （LuCI 状态页会自动加载该目录下所有 `*.js`），配合自建 rpcd ucode 对象 `m87k`。
+  `tempinfo` 按热区 `type`（`cpu-thermal`）查找，不写死 `thermal_zone0`。
+- 风扇守护进程会在启动时自行探测 `pwm-fan` 的 `pwm1` 与 CPU 热区路径并写回
+  `/etc/config/fancontrol`；另外 `99-fancontrol-paths` 在首次启动做一次同样的校正。
+- 为避免内核 thermal 与用户态守护进程同时写 `pwm1`，板级 DTS 删除了
+  `mt7987.dtsi` 中把风扇当 cooling-device 的映射（保留 CPU 降频那条）。
+- M87K 风扇**没有转速反馈线**，界面会自动从 RPM 退化为显示占空比百分比。
+- 若插的 M.2 网卡带温度传感器，温度行会显示 `CPU: xx°C, WiFi: xx°C`。
+
+---
+
+## Docker + 高级卸载
+
+| 功能 | 组成 |
+| --- | --- |
+| Docker | `dockerd` / `docker` / `containerd` / `runc` / `docker-compose`，LuCI 界面用 `luci-app-dockerman` |
+| 高级卸载 | `local-packages/luci-app-uninstall`（VUM 插件库原版，从 wukongdaily/store 的 .run 提取，Apache-2.0，v1.2.0） |
+
+**Docker 内核要求**：OpenWrt 通用内核配置默认关掉了 cgroups 和部分 namespace，
+Docker 起不来。`configs/custom.config` 里已显式打开 cgroups、各 cgroup 子系统、
+namespaces（UTS/IPC/PID/NET/USER）、`KEYS`、`POSIX_MQUEUE`、`SECCOMP`、
+`VETH`、`OVERLAY_FS`。这些不是可选优化，缺一个 Docker 就报错。
+
+**存储**：`dockerd` 默认数据目录是 `/opt/docker/`（在 overlay 上）。
+`files/etc/uci-defaults/96-docker-data-root` 首次启动会优先挑一个独立挂载、
+可用空间 ≥4GB 的分区（如 `/mnt/*` 的外接盘或 NVMe）作为数据目录，
+找不到才退回 `/opt/docker/`。容器镜像建议放外接存储。
+
+**分区**：`profiles/m87k/target.config` 的 rootfs 分区已从 1GB 提升到 **2GB**
+（Docker 引擎本身约 150MB，容器镜像还要可写空间）。GPT 的 rootfs 起始仍是 32M，
+烧录脚本会从镜像 GPT 实测分区布局，不受影响。
+
+**高级卸载**：菜单在「VUM插件库 → 高级卸载」。从 `wukongdaily/store` 的
+`luci-app-uninstall-v1.2.0.run` 解出后固化进 `local-packages/luci-app-uninstall`，
+**不需要 iStore**。
+
+**已完整 apk 化**：
+
+| 层面 | 做法 |
+| --- | --- |
+| 数据源 | Lua 直接解析 `/lib/apk/db/installed` 与 `/etc/apk/world` |
+| 卸载 | `apk del --rdepends`（连带反向依赖）、`apk del --purge`（清配置） |
+| 安装 | `apk add --allow-untrusted`，支持 `.apk` 与 `.run` |
+| 孤儿清理 | 自实现：已安装 − world − world 的传递依赖，再 `apk del` |
+| 依赖 | `DEPENDS` 声明 `+apk` |
+
+不再有任何 opkg 兼容层或占位模块。
+
+---
+
 ## 快速使用
 
 1. Fork / 推送本仓库到你的 GitHub。

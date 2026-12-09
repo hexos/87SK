@@ -1,0 +1,31 @@
+#!/bin/sh
+# Docker 数据目录选择：
+#   1) 已挂载的外接盘（/mnt/*）/ NVMe，容量远大于 SD 卡上的 overlay
+#   2) 都没有就退回内置 overlay 上的 /opt/docker
+# 只在首次启动执行，之后由用户在 LuCI → Docker → 配置 里自行调整。
+[ -f /etc/config/dockerd ] || exit 0
+
+current="$(uci -q get dockerd.globals.data_root)"
+[ -n "$current" ] && [ "$current" != "/opt/docker/" ] && exit 0
+
+target=""
+for m in /mnt/* /overlay/docker; do
+	[ -d "$m" ] || continue
+	# 只认独立挂载点（排除根文件系统本身）
+	mountpoint -q "$m" 2>/dev/null || continue
+	avail=$(df -k "$m" 2>/dev/null | awk 'NR==2 {print $4}')
+	[ -n "$avail" ] || continue
+	# 至少 4GB 可用才用来放镜像
+	if [ "$avail" -ge 4194304 ]; then
+		target="$m/docker"
+		break
+	fi
+done
+
+[ -n "$target" ] || target="/opt/docker/"
+
+mkdir -p "$target" 2>/dev/null
+uci -q set dockerd.globals.data_root="$target"
+uci -q commit dockerd
+
+exit 0

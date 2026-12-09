@@ -64,3 +64,5 @@ jobs:
           bash tests/test-qmodem-selection.sh
           bash tests/test-plugins.sh
           bash tests/test-ttyd-prebuilt.sh
+          bash tests/test-temp-fan.sh
+          bash tests/test-docker-uninstall.sh

@@ -357,6 +357,15 @@ jobs:
             kmod-tun
             kmod-nft-tproxy
             kmod-tcp-bbr
+            luci-app-fancontrol
+            luci-app-m87k-temp
+            fancontrol
+            kmod-hwmon-pwmfan
+            luci-lua-runtime
+            luci-app-dockerman
+            luci-app-uninstall
+            dockerd
+            containerd
           "
           missing=""
           for package in $required_packages; do
@@ -380,6 +389,8 @@ jobs:
             luci-app-ttyd
             chinadns-ng
             dns2socks
+            lua
+            luci-lib-nixio
             microsocks
             tcping
             geoview

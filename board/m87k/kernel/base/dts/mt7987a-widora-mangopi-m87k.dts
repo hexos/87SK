@@ -88,6 +88,19 @@
 	status = "okay";
 };
 
+/*
+ * 风扇由用户态守护进程（fancontrol）独占控制，避免与内核 thermal 同时写 pwm1。
+ * 这里删掉 mt7987.dtsi 中把风扇当 cooling-device 的映射，
+ * 只保留 cpu-active-hot（CPU 降频）那条。
+ */
+&cpu_thermal {
+	cooling-maps {
+		/delete-node/ cpu-active-high;
+		/delete-node/ cpu-active-low;
+		/delete-node/ cpu-passive;
+	};
+};
+
 &gmac0 {
 	phy-mode = "2500base-x";
 	phy-handle = <&phy7>;

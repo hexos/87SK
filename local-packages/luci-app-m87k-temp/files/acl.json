@@ -1,0 +1,8 @@
+{
+	"luci-app-m87k-temp": {
+		"description": "M87K temperature information",
+		"read": {
+			"ubus": { "m87k": [ "tempinfo" ] }
+		}
+	}
+}
