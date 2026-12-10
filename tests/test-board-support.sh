@@ -47,6 +47,21 @@ sh -n "$platform_sh" || { echo "platform.sh 语法错误"; exit 1; }
 }
 grep -q 'emmc_do_upgrade' "$platform_sh" || { echo "platform.sh 缺少 emmc_do_upgrade"; exit 1; }
 
+# [LED] m87k-leds 服务：每次启动强制把 4 个 PHY LED 绑定到物理网口，
+# 避免 uci-defaults 一次性执行 / sysupgrade 保留配置导致 WAN 黄灯停留 heartbeat。
+led_svc="$PROJECT_DIR/files/etc/init.d/m87k-leds"
+[ -f "$led_svc" ] || { echo "缺失: $led_svc（WAN 黄灯修复服务）"; exit 1; }
+[ -x "$led_svc" ] || { echo "m87k-leds 不可执行"; exit 1; }
+sh -n "$led_svc" || { echo "m87k-leds 语法错误"; exit 1; }
+grep -q 'START=96' "$led_svc" || { echo "m87k-leds START 顺序不对"; exit 1; }
+grep -q 'mdio-bus:0f:amber:wan' "$led_svc" || { echo "m87k-leds 缺少 WAN 黄灯绑定"; exit 1; }
+grep -q 'echo netdev' "$led_svc" || { echo "m87k-leds 未设置 netdev 触发器"; exit 1; }
+uc_leds="$PROJECT_DIR/files/etc/uci-defaults/98-m87k-leds"
+grep -q 'm87k-leds enable' "$uc_leds" || { echo "uci-defaults 未启用 m87k-leds 服务"; exit 1; }
+rc_link="$PROJECT_DIR/files/etc/rc.d/S96m87k-leds"
+[ -L "$rc_link" ] || { echo "缺少 m87k-leds 开机自启链接"; exit 1; }
+[ "$(readlink "$rc_link")" = "../init.d/m87k-leds" ] || { echo "m87k-leds 自启链接指向错误"; exit 1; }
+
 # 预编译引导二进制大小 sanity（BL2 ~4MB，FIP 4MB）
 bl2_size=$(stat -c%s "$prebuilt_bl2"); fip_size=$(stat -c%s "$prebuilt_fip")
 [ "$bl2_size" -gt 3000000 ] || { echo "BL2 大小异常: $bl2_size"; exit 1; }

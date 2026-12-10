@@ -8,3 +8,6 @@ Thumbs.db
 
 # 允许下面的列表提交
 !files/etc/mosdns/mosdns.log
+# Python 缓存
+__pycache__/
+*.pyc

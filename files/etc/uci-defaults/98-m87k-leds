@@ -38,4 +38,14 @@ uci set system.led_wan_link.dev='eth1'
 uci set system.led_wan_link.mode='link'
 
 uci commit system
+
+# 启用 m87k-leds 服务：它每次启动强制把 4 个 PHY LED 绑定到物理网口。
+# 单纯靠本 uci-defaults 写配置不够——/etc/init.d/led 启动早于 PHY probe，
+# amber WAN LED 的 sysfs 节点当时可能还不存在，netdev 绑定失败会停留在
+# heartbeat（表现就是 WAN 黄灯不亮）。m87k-leds 会等待 sysfs 就绪后重试。
+if [ -x /etc/init.d/m87k-leds ]; then
+	/etc/init.d/m87k-leds enable >/dev/null 2>&1
+	/etc/init.d/m87k-leds start >/dev/null 2>&1
+fi
+
 exit 0

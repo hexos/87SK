@@ -1,0 +1,91 @@
+#!/bin/sh /etc/rc.common
+# M87K 网口 PHY LED 绑定服务（每次启动强制执行）
+#
+# 背景：
+#   - 之前只在 98-m87k-leds（uci-defaults）里配置 netdev 触发器，但 uci-defaults
+#     只在首次启动执行一次。sysupgrade 升级保留配置后旧 /etc/config/system 不会被
+#     覆盖，导致 WAN 黄灯停留在 heartbeat（内核给未绑定 LED 的默认触发器），不亮。
+#   - 本服务在每次启动后直接写 sysfs trigger，确保 4 个 PHY LED 都绑定到物理网口，
+#     并同步 uci 让 LuCI「LED 配置」页面显示正确。
+#
+# LED 映射（与 DTS 的 phy7/phy15 leds 节点、98-m87k-leds 一致）：
+#   mdio-bus:07:green:lan  -> eth0  link tx rx
+#   mdio-bus:07:amber:lan  -> eth0  link
+#   mdio-bus:0f:green:wan  -> eth1  link tx rx
+#   mdio-bus:0f:amber:wan  -> eth1  link
+START=96
+STOP=10
+
+# 单个 LED：写 sysfs trigger + dev + mode
+_bind_led() {
+	local sysfs="$1" dev="$2" mode="$3"
+	local base="/sys/class/leds/$sysfs"
+	[ -d "$base" ] || return 1
+
+	# 先清成 none，再设 netdev，避免旧触发器残留
+	echo none > "$base/trigger" 2>/dev/null
+	echo netdev > "$base/trigger" 2>/dev/null
+	[ -e "$base/device_name" ] && echo "$dev" > "$base/device_name" 2>/dev/null
+	[ -e "$base/dev" ] && echo "$dev" > "$base/dev" 2>/dev/null
+	[ -e "$base/mode" ] && echo "$mode" > "$base/mode" 2>/dev/null
+	return 0
+}
+
+# 同步 uci，让 LuCI LED 配置页面显示与实际一致
+_sync_uci() {
+	uci -q delete system.led_lan
+	uci set system.led_lan='led'
+	uci set system.led_lan.name='LAN'
+	uci set system.led_lan.sysfs='mdio-bus:07:green:lan'
+	uci set system.led_lan.trigger='netdev'
+	uci set system.led_lan.dev='eth0'
+	uci set system.led_lan.mode='link tx rx'
+
+	uci -q delete system.led_lan_link
+	uci set system.led_lan_link='led'
+	uci set system.led_lan_link.name='LAN 黄灯'
+	uci set system.led_lan_link.sysfs='mdio-bus:07:amber:lan'
+	uci set system.led_lan_link.trigger='netdev'
+	uci set system.led_lan_link.dev='eth0'
+	uci set system.led_lan_link.mode='link'
+
+	uci -q delete system.led_wan
+	uci set system.led_wan='led'
+	uci set system.led_wan.name='WAN'
+	uci set system.led_wan.sysfs='mdio-bus:0f:green:wan'
+	uci set system.led_wan.trigger='netdev'
+	uci set system.led_wan.dev='eth1'
+	uci set system.led_wan.mode='link tx rx'
+
+	uci -q delete system.led_wan_link
+	uci set system.led_wan_link='led'
+	uci set system.led_wan_link.name='WAN 黄灯'
+	uci set system.led_wan_link.sysfs='mdio-bus:0f:amber:wan'
+	uci set system.led_wan_link.trigger='netdev'
+	uci set system.led_wan_link.dev='eth1'
+	uci set system.led_wan_link.mode='link'
+
+	uci commit system
+}
+
+start() {
+	_sync_uci
+
+	# PHY LED sysfs 由内核在网口 probe 时创建，可能晚于本服务启动。
+	# 后台等待最多 20 秒，逐个绑定；两个网口任一就绪即绑定对应 LED。
+	(
+		for i in $(seq 1 20); do
+			_bind_led mdio-bus:07:green:lan  eth0 'link tx rx' && lan_ok=1
+			_bind_led mdio-bus:07:amber:lan  eth0 'link'        && lan_ok=1
+			_bind_led mdio-bus:0f:green:wan  eth1 'link tx rx' && wan_ok=1
+			_bind_led mdio-bus:0f:amber:wan  eth1 'link'        && wan_ok=1
+			[ -n "$lan_ok" ] && [ -n "$wan_ok" ] && break
+			sleep 1
+		done
+	) &
+}
+
+stop() {
+	# 停止时无需特殊处理，LED 由内核保持默认状态
+	return 0
+}
