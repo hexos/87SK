@@ -188,6 +188,28 @@ OpenWrt 6.18 DTS 有以下差异。因其依赖的 dtsi 在 OpenWrt main 不存�
 > 结论：官方 DTS 与当前修复**不冲突**；spi1 在 vendor/官方两侧都未启用，进一步佐证
 > 禁用 spi1 是正确且必要的。引导链路按用户确认保持 eMMC 方案不变。
 
+## 6.7 WAN 黄灯不亮（2026-12-10，实板 LuCI 截图）
+
+**现象**：LuCI「系统 → LED 配置」里 WAN 黄灯（`mdio-bus:0f:amber:wan`）触发器显示
+`heartbeat` 而不是 `netdev`，插上网线后黄灯不亮；LAN 绿灯/黄灯、WAN 绿灯均正常。
+
+**根因**（两个叠加）：
+1. LED 配置原本只写在 `98-m87k-leds`（uci-defaults），而 **uci-defaults 只在首次启动执行一次**。
+   sysupgrade 升级保留配置后 `/etc/config/system` 不会被重写，LED 配置停留在旧状态。
+2. 即便首次执行，上游 `/etc/init.d/led` 启动**早于 PHY probe**，`mdio-bus:0f:amber:wan`
+   这个 sysfs 节点当时可能尚未创建，netdev 绑定静默失败，内核保留默认 `heartbeat`。
+
+**修复**：新增 `files/etc/init.d/m87k-leds`（`START=96`，在上游 led 之后），每次启动：
+- 后台等待 4 个 PHY LED 的 sysfs 节点就绪（最多 20 秒），逐个把 trigger 清成 none 再设 netdev；
+- 写 `device_name`/`dev`（eth0/eth1）与 `mode`（link / link tx rx）；
+- 同步 uci，让 LuCI LED 配置页面显示与实际一致。
+另加 `files/etc/rc.d/S96m87k-leds -> ../init.d/m87k-leds` 开机自启链接（保留配置升级也自带），
+`98-m87k-leds` 末尾 `enable + start` 作双保险。自检脚本已加断言防回归。
+
+> 说明：`heartbeat` 是内核给「未成功绑定触发器」的 LED 的回退状态，并非硬件故障。
+> 修复后 WAN 黄灯应随 WAN 口 link 常亮、收发时按 netdev 规则变化；若仍不亮，
+> 用 `cat /sys/class/leds/mdio-bus:0f:amber:wan/trigger` 确认是否为 `[netdev]`。
+
 ## 7. 为什么这样交付
 
 - 图纸能唯一确定的硬件差异（eMMC/SPI NAND/LCD/LED/按键/风扇/网口）已在 DTS 落地；
