@@ -7,6 +7,9 @@
 #     覆盖，导致 WAN 黄灯停留在 heartbeat（内核给未绑定 LED 的默认触发器），不亮。
 #   - 本服务在每次启动后直接写 sysfs trigger，确保 4 个 PHY LED 都绑定到物理网口，
 #     并同步 uci 让 LuCI「LED 配置」页面显示正确。
+#   - 2026-12-10 回归修复：内核 6.18 的 netdev 触发器已无文本 mode 属性，
+#     旧版本服务写 mode 失败且把 trigger 重置为 netdev 时清空全部模式位，
+#     导致 4 个 LED 全灭；现按上游 /etc/init.d/led 逐位写 link/tx/rx。
 #
 # LED 映射（与 DTS 的 phy7/phy15 leds 节点、98-m87k-leds 一致）：
 #   mdio-bus:07:green:lan  -> eth0  link tx rx
@@ -16,18 +19,52 @@
 START=96
 STOP=10
 
-# 单个 LED：写 sysfs trigger + dev + mode
+# 设置 netdev 触发器的模式位。
+# 内核 6.18 的 ledtrig-netdev 没有文本 "mode" 属性，只有逐位布尔属性：
+#   link/link_10/.../link_10000/half_duplex/full_duplex/tx/rx/tx_err/rx_err
+# 必须先全部清零再按 mode 字符串置 1（与上游 /etc/init.d/led 写法一致），
+# 否则切换 trigger 后所有位为 0，表现为「触发器是 netdev 但灯全灭」。
+# 另外 interval 必须保持内核默认 50ms，否则 PHY 硬件卸载（offloaded=1）失效。
+_set_netdev_mode() {
+	local base="$1" mode="$2" m
+	for m in link link_10 link_100 link_1000 link_2500 link_5000 link_10000 \
+		half_duplex full_duplex tx rx tx_err rx_err; do
+		[ -e "$base/$m" ] && echo 0 > "$base/$m" 2>/dev/null
+	done
+	for m in $mode; do
+		case "$m" in
+		link|link_10|link_100|link_1000|link_2500|link_5000|link_10000|\
+		half_duplex|full_duplex|tx|rx|tx_err|rx_err)
+			[ -e "$base/$m" ] || return 1
+			echo 1 > "$base/$m" 2>/dev/null || return 1
+			;;
+		*) return 1 ;;
+		esac
+	done
+	[ -e "$base/interval" ] && echo 50 > "$base/interval" 2>/dev/null
+	return 0
+}
+
+# 单个 LED：写 sysfs trigger + dev + mode，并回读校验
 _bind_led() {
 	local sysfs="$1" dev="$2" mode="$3"
 	local base="/sys/class/leds/$sysfs"
 	[ -d "$base" ] || return 1
 
-	# 先清成 none，再设 netdev，避免旧触发器残留
+	# 先清成 none，再设 netdev，避免旧触发器残留；切换 trigger 会清空模式位
 	echo none > "$base/trigger" 2>/dev/null
 	echo netdev > "$base/trigger" 2>/dev/null
-	[ -e "$base/device_name" ] && echo "$dev" > "$base/device_name" 2>/dev/null
-	[ -e "$base/dev" ] && echo "$dev" > "$base/dev" 2>/dev/null
-	[ -e "$base/mode" ] && echo "$mode" > "$base/mode" 2>/dev/null
+	grep -q '\[netdev\]' "$base/trigger" 2>/dev/null || return 1
+
+	[ -e "$base/device_name" ] || return 1
+	echo "$dev" > "$base/device_name" 2>/dev/null || return 1
+	_set_netdev_mode "$base" "$mode" || return 1
+
+	# 回读校验，失败则留给后台循环重试
+	[ "$(cat "$base/device_name" 2>/dev/null)" = "$dev" ] || return 1
+	for m in $mode; do
+		[ "$(cat "$base/$m" 2>/dev/null)" = "1" ] || return 1
+	done
 	return 0
 }
 

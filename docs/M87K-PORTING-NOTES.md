@@ -210,6 +210,36 @@ OpenWrt 6.18 DTS 有以下差异。因其依赖的 dtsi 在 OpenWrt main 不存�
 > 修复后 WAN 黄灯应随 WAN 口 link 常亮、收发时按 netdev 规则变化；若仍不亮，
 > 用 `cat /sys/class/leds/mdio-bus:0f:amber:wan/trigger` 确认是否为 `[netdev]`。
 
+## 6.8 LED 配置显示 netdev 但 WAN/LAN 灯全灭（2026-12-10 第二次实板反馈）
+
+**现象**：LuCI「LED 配置」4 个 PHY LED 的触发器都已显示 `netdev`（用户截图），
+但 WAN、LAN 网口灯全部不亮；启动日志显示 eth0/eth1 均已 Link Up。
+
+**根因**：6.7 新增的 `m87k-leds` 服务按老内核写法执行
+`echo 'link tx rx' > /sys/class/leds/<led>/mode`。内核 6.18 的 `ledtrig-netdev`
+**没有文本 `mode` 属性**，模式改用逐位布尔属性：
+`link`、`link_10`…`link_10000`、`half_duplex`、`full_duplex`、`tx`、`rx`、
+`tx_err`、`rx_err`。服务先把 trigger 清成 `none` 再设为 `netdev`，这一步会把
+内核的模式位全部清零；随后写 `mode` 失败被 `2>/dev/null` 吞掉，于是 4 个 LED
+都处于「已绑定 netdev、但没有任何模式位」的状态，即使网线插着也不会亮。
+
+**修复**（`files/etc/init.d/m87k-leds`）：
+- 按上游 OpenWrt `/etc/init.d/led` 的写法，先清零全部模式位，再按 uci 的
+  `mode` 字符串逐位置 1（兼容新旧内核：不存在的属性自动跳过）；
+- `interval` 保持内核默认 50ms，避免破坏 PHY 硬件卸载（`offloaded=1`）；
+- 写完后回读 `device_name` 与各位，失败继续后台重试，最多 20 秒；
+- 自检 `tests/test-board-support.sh` 增加断言，防止再次退化成写 `mode` 文本属性。
+
+**实板验证方法**（升级新固件后）：
+```sh
+for L in mdio-bus:07:green:lan mdio-bus:07:amber:lan \
+         mdio-bus:0f:green:wan mdio-bus:0f:amber:wan; do
+  echo "[$L] $(cat /sys/class/leds/$L/trigger)"
+  echo "  dev=$(cat /sys/class/leds/$L/device_name) link=$(cat /sys/class/leds/$L/link) tx=$(cat /sys/class/leds/$L/tx) rx=$(cat /sys/class/leds/$L/rx)"
+done
+```
+绿灯应为 `link=1 tx=1 rx=1`，黄灯应为 `link=1`；插上网线后应亮/闪。
+
 ## 7. 为什么这样交付
 
 - 图纸能唯一确定的硬件差异（eMMC/SPI NAND/LCD/LED/按键/风扇/网口）已在 DTS 落地；

@@ -56,6 +56,13 @@ sh -n "$led_svc" || { echo "m87k-leds 语法错误"; exit 1; }
 grep -q 'START=96' "$led_svc" || { echo "m87k-leds START 顺序不对"; exit 1; }
 grep -q 'mdio-bus:0f:amber:wan' "$led_svc" || { echo "m87k-leds 缺少 WAN 黄灯绑定"; exit 1; }
 grep -q 'echo netdev' "$led_svc" || { echo "m87k-leds 未设置 netdev 触发器"; exit 1; }
+# 内核 6.18 netdev 触发器没有文本 mode 属性，必须逐位写 link/tx/rx；
+# 若退回 echo "$mode" > .../mode 会导致所有模式位为 0、4 个灯全灭。
+grep -q 'link_2500' "$led_svc" || { echo "m87k-leds 未逐位处理 netdev link_* 属性"; exit 1; }
+grep -q 'echo 1 > "$base/$m"' "$led_svc" || { echo "m87k-leds 未逐位置 1（mode 文本属性在 6.18 不存在）"; exit 1; }
+if grep -q 'echo "$mode" > "$base/mode"' "$led_svc"; then
+  echo "m87k-leds 仍在使用已废弃的 netdev mode 文本属性"; exit 1
+fi
 uc_leds="$PROJECT_DIR/files/etc/uci-defaults/98-m87k-leds"
 grep -q 'm87k-leds enable' "$uc_leds" || { echo "uci-defaults 未启用 m87k-leds 服务"; exit 1; }
 rc_link="$PROJECT_DIR/files/etc/rc.d/S96m87k-leds"
