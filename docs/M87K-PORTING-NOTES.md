@@ -240,6 +240,27 @@ done
 ```
 绿灯应为 `link=1 tx=1 rx=1`，黄灯应为 `link=1`；插上网线后应亮/闪。
 
+## 6.9 刷入 7cbf6bba 固件后 WAN 黄灯仍不亮（2026-12-11）
+
+**现象**：6.8 修复已进固件（CI run 48533550966，commit `7cbf6bba`），
+WAN 绿灯与 LAN 灯正常，但 WAN 黄灯 `mdio-bus:0f:amber:wan` 仍不亮。
+新启动日志显示 eth1 直到 **21.4 秒**才 `Link is Up`，而 `m87k-leds`（START=96）
+在 10 秒左右就开始执行。绑定 LED 时 WAN carrier 还是 down，
+`ledtrig-netdev` 会把 PHY 的硬件 LED 模式写成「灭」；link-up 通知未可靠地
+重新下发到该 LED，于是黄灯一直不亮。
+
+**追加修复**（同 `files/etc/init.d/m87k-leds`）：
+- 4 个 LED 各自独立计数，必须全部绑定成功才结束重试——旧逻辑只要
+  「每网口任一灯成功」就退出，黄灯失败后再也没有重试机会；
+- 首次绑定后等待 `eth0`/`eth1` 的 `/sys/class/net/*/carrier` 变为 1
+  （最多 30 秒），再整体重绑一次，确保 carrier up 时重新下发硬件模式；
+- 重试窗口从 20 秒放宽到 40 秒。
+
+若重绑后仍不亮，则需用 `cat /sys/class/leds/mdio-bus:0f:amber:wan/{trigger,device_name,link,offloaded}`
+确认是否为 `[netdev]` / `eth1` / `link=1`；若配置正确但物理灯仍灭，
+下一步应核对 M87K V1 的 WAN LED1 引脚组是否真的是 `i2p5gbe_led1_1_pins`
+（方框图标 swapped），必要时改回 `i2p5gbe_led1_0_pins` 重编验证。
+
 ## 7. 为什么这样交付
 
 - 图纸能唯一确定的硬件差异（eMMC/SPI NAND/LCD/LED/按键/风扇/网口）已在 DTS 落地；

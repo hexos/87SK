@@ -63,6 +63,10 @@ grep -q 'echo 1 > "$base/$m"' "$led_svc" || { echo "m87k-leds 未逐位置 1（m
 if grep -q 'echo "$mode" > "$base/mode"' "$led_svc"; then
   echo "m87k-leds 仍在使用已废弃的 netdev mode 文本属性"; exit 1
 fi
+grep -q '_bind_all' "$led_svc" || { echo "m87k-leds 未对 4 个灯独立重试"; exit 1; }
+grep -q '/sys/class/net/eth1/carrier' "$led_svc" || {
+  echo "m87k-leds 缺少等待 WAN carrier up 后重绑"; exit 1;
+}
 uc_leds="$PROJECT_DIR/files/etc/uci-defaults/98-m87k-leds"
 grep -q 'm87k-leds enable' "$uc_leds" || { echo "uci-defaults 未启用 m87k-leds 服务"; exit 1; }
 rc_link="$PROJECT_DIR/files/etc/rc.d/S96m87k-leds"

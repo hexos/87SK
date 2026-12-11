@@ -10,6 +10,8 @@
 #   - 2026-12-10 回归修复：内核 6.18 的 netdev 触发器已无文本 mode 属性，
 #     旧版本服务写 mode 失败且把 trigger 重置为 netdev 时清空全部模式位，
 #     导致 4 个 LED 全灭；现按上游 /etc/init.d/led 逐位写 link/tx/rx。
+#   - WAN 实板约 21 秒才 Link Up，首次绑定时 carrier down 会把 PHY LED
+#     硬件模式写成「灭」；故等 carrier up 后再重绑一次，且 4 个灯独立重试。
 #
 # LED 映射（与 DTS 的 phy7/phy15 leds 节点、98-m87k-leds 一致）：
 #   mdio-bus:07:green:lan  -> eth0  link tx rx
@@ -105,20 +107,38 @@ _sync_uci() {
 	uci commit system
 }
 
+# 绑定全部 4 个 PHY LED；全部成功才返回 0。
+# 注意：不能按「每个网口任一灯成功」判断完成，否则绿灯先成功后
+# 黄灯失败时循环会提前退出，黄灯永远没有重试机会。
+_bind_all() {
+	local ok=0
+	_bind_led mdio-bus:07:green:lan  eth0 'link tx rx' && ok=$((ok + 1))
+	_bind_led mdio-bus:07:amber:lan  eth0 'link'        && ok=$((ok + 1))
+	_bind_led mdio-bus:0f:green:wan  eth1 'link tx rx' && ok=$((ok + 1))
+	_bind_led mdio-bus:0f:amber:wan  eth1 'link'        && ok=$((ok + 1))
+	[ "$ok" -eq 4 ]
+}
+
 start() {
 	_sync_uci
 
-	# PHY LED sysfs 由内核在网口 probe 时创建，可能晚于本服务启动。
-	# 后台等待最多 20 秒，逐个绑定；两个网口任一就绪即绑定对应 LED。
+	# PHY LED sysfs 由内核在网口 probe 时创建，可能晚于本服务启动；
+	# 另外实板 WAN 口要到约 21 秒才 Link Up（见启动日志），绑定时
+	# carrier 为 down 会让 PHY 把 LED 硬件模式写成「灭」。
+	# 因此：先等 4 个灯全部绑定（最多 40 秒），再等 carrier up 后重绑一次。
 	(
-		for i in $(seq 1 20); do
-			_bind_led mdio-bus:07:green:lan  eth0 'link tx rx' && lan_ok=1
-			_bind_led mdio-bus:07:amber:lan  eth0 'link'        && lan_ok=1
-			_bind_led mdio-bus:0f:green:wan  eth1 'link tx rx' && wan_ok=1
-			_bind_led mdio-bus:0f:amber:wan  eth1 'link'        && wan_ok=1
-			[ -n "$lan_ok" ] && [ -n "$wan_ok" ] && break
+		for i in $(seq 1 40); do
+			_bind_all && break
 			sleep 1
 		done
+
+		for i in $(seq 1 30); do
+			[ "$(cat /sys/class/net/eth1/carrier 2>/dev/null)" = "1" ] && break
+			[ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = "1" ] && break
+			sleep 1
+		done
+		sleep 2
+		_bind_all
 	) &
 }
 
