@@ -67,6 +67,25 @@ grep -q '_bind_all' "$led_svc" || { echo "m87k-leds 未对 4 个灯独立重试"
 grep -q '/sys/class/net/eth1/carrier' "$led_svc" || {
   echo "m87k-leds 缺少等待 WAN carrier up 后重绑"; exit 1;
 }
+# carrier 等待必须盯住 WAN(eth1) 自身：若 eth0/eth1 任一 up 就 break，
+# LAN 先 up 会让 WAN 仍在 down 时提前重绑。不得出现 eth0 carrier 的 break。
+if grep -q 'cat /sys/class/net/eth0/carrier.*&& break' "$led_svc"; then
+  echo "m87k-leds carrier 等待被 eth0(LAN) 提前 break，WAN 黄灯会漏重绑"; exit 1
+fi
+grep -q 'seq 1 60' "$led_svc" || {
+  echo "m87k-leds WAN carrier 等待窗口不足（应为 60 秒）"; exit 1;
+}
+
+# [DTS] WAN 黄灯 LED1 必须接在 2p5gbe_led1_0 引脚组：
+# 此前误用 led1_1_pins 导致绿灯亮、黄灯不亮（实板确认）。
+grep -q '<&i2p5gbe_led0_pins>, <&i2p5gbe_led1_0_pins>' "$dts" || {
+  echo "DTS WAN PHY LED1 引脚组应为 i2p5gbe_led1_0_pins（黄灯）"; exit 1;
+}
+# 只校验实际生效的 pinctrl-0 赋值行，注释里为说明历史而保留的旧名不算。
+if grep 'pinctrl-0 =' "$dts" | grep -q 'i2p5gbe_led1_1_pins'; then
+  echo "DTS pinctrl-0 仍误用 i2p5gbe_led1_1_pins（黄灯接错引脚会不亮）"; exit 1
+fi
+
 uc_leds="$PROJECT_DIR/files/etc/uci-defaults/98-m87k-leds"
 grep -q 'm87k-leds enable' "$uc_leds" || { echo "uci-defaults 未启用 m87k-leds 服务"; exit 1; }
 rc_link="$PROJECT_DIR/files/etc/rc.d/S96m87k-leds"

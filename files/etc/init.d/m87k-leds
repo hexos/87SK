@@ -12,6 +12,10 @@
 #     导致 4 个 LED 全灭；现按上游 /etc/init.d/led 逐位写 link/tx/rx。
 #   - WAN 实板约 21 秒才 Link Up，首次绑定时 carrier down 会把 PHY LED
 #     硬件模式写成「灭」；故等 carrier up 后再重绑一次，且 4 个灯独立重试。
+#   - 2026-12-12：等待 carrier 必须盯住 WAN(eth1) 本身；旧写法 eth0 或 eth1
+#     任一 up 就 break，LAN 常先 up 导致 WAN 还在 down 时就重绑，黄灯仍灭。
+#   - 另外 DTS 里 WAN LED1 的引脚组已从误用的 led1_1 改回 led1_0（实板该
+#     引脚才接黄灯），否则 netdev 配置再正确物理灯也不会亮。
 #
 # LED 映射（与 DTS 的 phy7/phy15 leds 节点、98-m87k-leds 一致）：
 #   mdio-bus:07:green:lan  -> eth0  link tx rx
@@ -132,9 +136,10 @@ start() {
 			sleep 1
 		done
 
-		for i in $(seq 1 30); do
+		# 关键：只等 WAN(eth1) 自己 Link Up。若 eth0/eth1 任一 up 就 break，
+		# LAN 通常先 up，会在 WAN 仍 down 时提前重绑，黄灯依旧不亮。
+		for i in $(seq 1 60); do
 			[ "$(cat /sys/class/net/eth1/carrier 2>/dev/null)" = "1" ] && break
-			[ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = "1" ] && break
 			sleep 1
 		done
 		sleep 2

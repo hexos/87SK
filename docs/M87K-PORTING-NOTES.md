@@ -261,6 +261,39 @@ WAN 绿灯与 LAN 灯正常，但 WAN 黄灯 `mdio-bus:0f:amber:wan` 仍不亮�
 下一步应核对 M87K V1 的 WAN LED1 引脚组是否真的是 `i2p5gbe_led1_1_pins`
 （方框图标 swapped），必要时改回 `i2p5gbe_led1_0_pins` 重编验证。
 
+## 6.10 WAN 黄灯根因确认：LED1 引脚组用错（2026-12-12）
+
+**现象**：6.9 修复已进固件，WAN 绿灯、LAN 两灯全部正常，唯独 WAN 黄灯
+（`mdio-bus:0f:amber:wan`）不亮；启动日志（见用户提供的串口日志）中 eth0/eth1
+均正常 probe 并配置 link 模式，无任何 LED 报错。
+
+**根因**：6.7～6.9 三轮修复都在软件（uci-defaults / netdev 触发器 / carrier
+重绑）层面，但绿灯(LED0)与黄灯(LED1)绑定的是**同一个 eth1、同一套 netdev
+模式**——若问题在触发器或时序，两灯应同时异常。只有黄灯不亮，差异只能在
+**LED1 的物理引脚复用**上：
+
+- DTS `phy15` 此前按方框图「V1 swapped」推断，把 LED1 迁到
+  `i2p5gbe_led1_1_pins`（引脚组 `2p5gbe_led1_1`）；
+- 但 M87K V1 实板上黄色 LED 实际接在 `2p5gbe_led1_0` 这组引脚（与 M87X 及
+  上游所有 MT7987A 参考板一致）。引脚组选错 → LED1 信号没送到黄灯 → 软件
+  配置再正确，物理黄灯也不亮。
+
+**修复**：
+- `board/m87k/kernel/base/dts/mt7987a-widora-mangopi-m87k.dts`：`phy15`
+  的 `pinctrl-0` 由 `<&i2p5gbe_led0_pins>, <&i2p5gbe_led1_1_pins>` 改回
+  `<&i2p5gbe_led0_pins>, <&i2p5gbe_led1_0_pins>`，并更新头部说明。
+- `files/etc/init.d/m87k-leds`：修正 6.9 遗留的 carrier 等待逻辑缺陷——
+  原 `eth0`/`eth1` 任一 carrier up 就 break，而 LAN 通常先 up，导致 WAN 仍
+  down 时就提前重绑；改为**只等 eth1(WAN) 自己 Link Up**（窗口放宽到 60 秒），
+  确保黄灯在 WAN carrier up 后才重绑下发硬件模式。
+
+**验证**：升级新固件后，插上 WAN 网线应看到黄灯随 link 常亮；同时可确认：
+```sh
+cat /sys/class/leds/mdio-bus:0f:amber:wan/trigger   # 应为 [netdev]
+cat /sys/class/leds/mdio-bus:0f:amber:wan/device_name  # 应为 eth1
+cat /sys/class/leds/mdio-bus:0f:amber:wan/link      # 应为 1
+```
+
 ## 7. 为什么这样交付
 
 - 图纸能唯一确定的硬件差异（eMMC/SPI NAND/LCD/LED/按键/风扇/网口）已在 DTS 落地；

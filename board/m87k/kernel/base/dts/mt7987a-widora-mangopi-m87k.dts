@@ -15,7 +15,8 @@
  *   - FAN   : pwm2_0（GPIO12/PWM2）
  *   - KEY   : GPIO1（reset）；RST-KEY 为板级硬件 SYSRSTB/PWR_EN，无需 DTS
  *   - LED   : STATUS_LED=GPIO11，PWR_LED（GPIO 方框图未标注）
- *   - WAN LED : V1 标注 swapped，2P5G LED1 走 i2p5gbe_led1_1（GPIO13）
+ *   - WAN LED : 内置 2.5G PHY 的 LED0(绿)/LED1(黄) 均走 2p5gbe_led0/led1_0
+ *               引脚组（实板确认；详见 docs/M87K-PORTING-NOTES.md §6.10）
  *   - DDR4 : 2GB/4GB 3200（DDR 参数在预编译 BL2/FIP 中，见端口说明）
  *
  * [待实板确认] 凡标注此项的内容来自方框图推断，首次上电前请用 M87K 的
@@ -125,9 +126,13 @@
 		compatible = "ethernet-phy-ieee802.3-c45";
 		reg = <15>;
 		pinctrl-names = "i2p5gbe-led";
-		/* 方框图：V1 swapped，2P5G LED1 走 GPIO13，对应 led1_1 这组引脚。
-		 * M87X 用的是 i2p5gbe_led1_0_pins；M87K V1 改为 led1_1_pins。 */
-		pinctrl-0 = <&i2p5gbe_led0_pins>, <&i2p5gbe_led1_1_pins>;
+		/* WAN 黄灯不亮根因（实板 2026-12-12 确认）：
+		 * 此前按方框图 "V1 swapped" 推断把 LED1 改到 i2p5gbe_led1_1_pins
+		 * （2p5gbe_led1_1 引脚组），但实板该引脚并未接到黄色 LED，导致
+		 * 绿灯(LED0)正常而黄灯(LED1)始终不亮。改为与 M87X 及上游参考板
+		 * 一致的 i2p5gbe_led1_0_pins（2p5gbe_led1_0），黄灯随 link 点亮。
+		 * 详见 docs/M87K-PORTING-NOTES.md §6.10。 */
+		pinctrl-0 = <&i2p5gbe_led0_pins>, <&i2p5gbe_led1_0_pins>;
 
 		leds {
 			#address-cells = <1>;
